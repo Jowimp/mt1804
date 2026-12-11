@@ -45,33 +45,54 @@
           <tbody id="memory-body"></tbody>
         </table>
       </div>
+    </div>
 
-      <div class="led-panel">
+    <div class="right-panel">
+      <div class="registers-panel">
+        <h3>Регистры</h3>
+        <div class="register-box"><span class="reg-label">R0</span><span class="reg-value" id="reg-r0">0000</span></div>
+        <div class="register-box"><span class="reg-label">R1</span><span class="reg-value" id="reg-r1">0000</span></div>
+        <div class="register-box"><span class="reg-label">R2</span><span class="reg-value" id="reg-r2">0000</span></div>
+        <div class="register-box"><span class="reg-label">R3</span><span class="reg-value" id="reg-r3">0000</span></div>
+        <div class="register-box"><span class="reg-label">R4</span><span class="reg-value" id="reg-r4">0000</span></div>
+        <div class="register-box"><span class="reg-label">R5</span><span class="reg-value" id="reg-r5">0000</span></div>
+      </div>
+
+      <div class="decimal-panel">
+        <h3>Результат (справочно)</h3>
+        <div class="result-box">
+          <div class="result-row">
+            <span>Двоичный:</span>
+            <span id="result-bin">00000000</span>
+          </div>
+          <div class="result-row highlight">
+            <span>Десятичный:</span>
+            <span id="result-dec">0</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="led-panel-vertical">
+        <!-- Теперь здесь только те светодиоды, которые есть на реальной плате -->
         <div class="led-block">
-          <span class="led-label">Данные</span>
+          <span class="led-label">ДАННЫЕ (VD12-VD9)</span>
           <div class="led-group">
-            <div class="led" id="led-data-3"></div>
-            <div class="led" id="led-data-2"></div>
-            <div class="led" id="led-data-1"></div>
-            <div class="led" id="led-data-0"></div>
+            <div class="led" id="led-data-3"></div><div class="led" id="led-data-2"></div>
+            <div class="led" id="led-data-1"></div><div class="led" id="led-data-0"></div>
           </div>
         </div>
         <div class="led-block">
-          <span class="led-label">Микрокоманда</span>
+          <span class="led-label">МИКРОКОМАНДА (VD4-VD1)</span>
           <div class="led-group">
-            <div class="led" id="led-mc-3"></div>
-            <div class="led" id="led-mc-2"></div>
-            <div class="led" id="led-mc-1"></div>
-            <div class="led" id="led-mc-0"></div>
+            <div class="led" id="led-mc-3"></div><div class="led" id="led-mc-2"></div>
+            <div class="led" id="led-mc-1"></div><div class="led" id="led-mc-0"></div>
           </div>
         </div>
         <div class="led-block">
-          <span class="led-label">Память</span>
+          <span class="led-label">ПАМЯТЬ (VD8-VD5)</span>
           <div class="led-group">
-            <div class="led" id="led-mem-3"></div>
-            <div class="led" id="led-mem-2"></div>
-            <div class="led" id="led-mem-1"></div>
-            <div class="led" id="led-mem-0"></div>
+            <div class="led" id="led-mem-3"></div><div class="led" id="led-mem-2"></div>
+            <div class="led" id="led-mem-1"></div><div class="led" id="led-mem-0"></div>
           </div>
         </div>
       </div>
@@ -79,6 +100,19 @@
   </div>
 
   <div class="bottom-panel">
+    <div class="control-item custom-calc-block">
+      <span class="label">Вычисление</span>
+      <div class="calc-inputs">
+        <input type="number" id="calc-num1" value="-14" title="Первое число">
+        <select id="calc-op" class="calc-select">
+          <option value="+">+</option>
+          <option value="-">-</option>
+        </select>
+        <input type="number" id="calc-num2" value="55" title="Второе число">
+        <button id="btn-custom-calc" class="btn btn-warning">Загрузить</button>
+      </div>
+    </div>
+
     <div class="control-item">
       <span class="label">Режим (SA12)</span>
       <div class="toggle-group">
@@ -120,8 +154,8 @@
       <span class="label">Запись (SB1)</span>
       <button id="btn-load" class="btn btn-success">ЗАГРУЗИТЬ</button>
     </div>
+    
     <div class="control-item">
-      <button id="btn-demo" class="btn btn-secondary">Демо</button>
       <button id="btn-reset" class="btn btn-danger">Сброс</button>
     </div>
   </div>
