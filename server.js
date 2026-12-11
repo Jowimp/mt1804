@@ -9,18 +9,17 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Изначальное состояние
 let state = {
   memory: Array(16).fill(null).map(() => Array(8).fill(0)),
   mode: 'LOAD',
   stepMode: true,
   pc: 0,
-  registers: { R0: 0, R1: 0, R2: 0, R3: 0, Q: 0 },
+  executedPc: 0,
+  registers: { R0: 0, R1: 0, R2: 0, R3: 0, R4: 0, R5: 0, Q: 0 },
   flags: { Z: 0, F3: 0, OVR: 0, C4: 0 },
   outputY: 0
 };
 
-// --- Логика эмуляции ---
 function decodeMicrocode(tetrads) {
   const D = tetrads[0], B = tetrads[1], A = tetrads[2];
   const C0_I5_I3 = tetrads[3], S0_I2_I0 = tetrads[4], S1_I8_I6 = tetrads[5];
@@ -33,7 +32,11 @@ function decodeMicrocode(tetrads) {
 }
 
 function selectOperands(srcCode, D, A, B, Q) {
-  const getReg = (addr) => [state.registers.R0, state.registers.R1, state.registers.R2, state.registers.R3][addr] || 0;
+  const getReg = (addr) => [
+    state.registers.R0, state.registers.R1, 
+    state.registers.R2, state.registers.R3, 
+    state.registers.R4, state.registers.R5
+  ][addr] || 0;
   let R, S;
   switch (srcCode) {
     case 0: R = getReg(A); S = Q; break;
@@ -52,9 +55,21 @@ function selectOperands(srcCode, D, A, B, Q) {
 function aluOperation(op, R, S, C0) {
   let F = 0, C4 = 0, OVR = 0;
   switch (op) {
-    case 0: F = (R + S + C0) & 0xF; C4 = (R + S + C0) > 15 ? 1 : 0; break;
-    case 1: F = (S - R - 1 + C0) & 0xF; C4 = (S - R - 1 + C0) < 0 ? 1 : 0; break;
-    case 2: F = (R - S - 1 + C0) & 0xF; C4 = (R - S - 1 + C0) < 0 ? 1 : 0; break;
+    case 0: 
+      const add = R + S + C0;
+      F = add & 0xF; 
+      C4 = add > 15 ? 1 : 0; 
+      break;
+    case 1: 
+      const sub1 = S - R - 1 + C0;
+      F = sub1 & 0xF; 
+      C4 = sub1 >= 0 ? 1 : 0;
+      break;
+    case 2: 
+      const sub2 = R - S - 1 + C0;
+      F = sub2 & 0xF; 
+      C4 = sub2 >= 0 ? 1 : 0;
+      break;
     case 3: F = R | S; break;
     case 4: F = R & S; break;
     case 5: F = (~R & S) & 0xF; break;
@@ -68,6 +83,7 @@ function aluOperation(op, R, S, C0) {
 }
 
 function executeStep() {
+  state.executedPc = state.pc;
   const tetrads = state.memory[state.pc];
   if (!tetrads || tetrads.every(v => v === 0)) {
     state.pc = (state.pc + 1) % 16;
@@ -77,18 +93,19 @@ function executeStep() {
   const { R, S } = selectOperands(mc.srcCode, mc.D, mc.A, mc.B, state.registers.Q);
   const { F, C4, OVR, Z, F3 } = aluOperation(mc.aluOp, R, S, mc.C0);
   state.flags = { Z, F3, OVR, C4 };
-  const regMap = ['R0', 'R1', 'R2', 'R3'];
-  if (mc.dstCode === 0 || mc.dstCode === 2) state.registers.Q = F;
-  if (mc.dstCode === 1 || mc.dstCode === 3) if (mc.B < 4) state.registers[regMap[mc.B]] = F;
-  if (mc.dstCode === 4 || mc.dstCode === 5) {
-    if (mc.B < 4) state.registers[regMap[mc.B]] = F >> 1;
+  
+  const regMap = ['R0', 'R1', 'R2', 'R3', 'R4', 'R5'];
+  if (mc.dstCode === 0) { state.registers.Q = F; } 
+  else if (mc.dstCode === 2 || mc.dstCode === 3) { if (mc.B < 6) state.registers[regMap[mc.B]] = F; } 
+  else if (mc.dstCode === 4 || mc.dstCode === 5) {
+    if (mc.B < 6) state.registers[regMap[mc.B]] = F >> 1;
     state.registers.Q = state.registers.Q >> 1;
-  }
-  if (mc.dstCode === 6 || mc.dstCode === 7) {
-    if (mc.B < 4) state.registers[regMap[mc.B]] = (F << 1) & 0xF;
+  } else if (mc.dstCode === 6 || mc.dstCode === 7) {
+    if (mc.B < 6) state.registers[regMap[mc.B]] = (F << 1) & 0xF;
     state.registers.Q = (state.registers.Q << 1) & 0xF;
   }
   state.outputY = F;
+  
   let nextPc = state.pc + 1;
   const P = mc.P;
   if (P === 0x0 && Z === 0) nextPc = mc.R;
@@ -97,32 +114,23 @@ function executeStep() {
   state.pc = nextPc % 16;
 }
 
-// --- API Маршруты ---
 app.get('/api/state', (req, res) => res.json(state));
-
 app.post('/api/load', (req, res) => {
   const { address, tetrad, value } = req.body;
-  if (address >= 0 && address < 16 && tetrad >= 0 && tetrad < 8) {
-    state.memory[address][tetrad] = value;
-  }
+  if (address >= 0 && address < 16 && tetrad >= 0 && tetrad < 8) state.memory[address][tetrad] = value;
   res.json({ success: true, state });
 });
 
-app.post('/api/mode', (req, res) => {
-  state.mode = req.body.mode;
+// НОВЫЙ МАРШРУТ: Начальная установка
+app.post('/api/init-pc', (req, res) => {
+  state.pc = req.body.pc;
+  state.executedPc = req.body.pc;
   res.json({ success: true, state });
 });
 
-app.post('/api/stepmode', (req, res) => {
-  state.stepMode = req.body.stepMode;
-  res.json({ success: true, state });
-});
-
-app.post('/api/step', (req, res) => {
-  executeStep();
-  res.json({ state });
-});
-
+app.post('/api/mode', (req, res) => { state.mode = req.body.mode; res.json({ success: true, state }); });
+app.post('/api/stepmode', (req, res) => { state.stepMode = req.body.stepMode; res.json({ success: true, state }); });
+app.post('/api/step', (req, res) => { executeStep(); res.json({ state }); });
 app.post('/api/run', (req, res) => {
   const steps = req.body.steps || 10;
   for (let i = 0; i < steps; i++) executeStep();
@@ -131,31 +139,64 @@ app.post('/api/run', (req, res) => {
 
 app.post('/api/reset', (req, res) => {
   state.memory = Array(16).fill(null).map(() => Array(8).fill(0));
-  state.mode = 'LOAD'; // Сбрасываем режим
-  state.stepMode = true;
-  state.registers = { R0: 0, R1: 0, R2: 0, R3: 0, Q: 0 };
-  state.flags = { Z: 0, F3: 0, OVR: 0, C4: 0 };
-  state.pc = 0;
-  state.outputY = 0;
+  state.mode = 'LOAD'; state.stepMode = true; state.pc = 0; state.executedPc = 0;
+  state.registers = { R0: 0, R1: 0, R2: 0, R3: 0, R4: 0, R5: 0, Q: 0 };
+  state.flags = { Z: 0, F3: 0, OVR: 0, C4: 0 }; state.outputY = 0;
   res.json({ success: true, state });
 });
 
-app.post('/api/load-demo', (req, res) => {
-  const demo = [
-    [0x0, 0x0, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0], 
-    [0x8, 0x1, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0], 
-    [0x0, 0x2, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0], 
-    [0x4, 0x3, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0], 
-    [0x0, 0x4, 0x2, 0x0, 0x1, 0x3, 0x2, 0x0], 
-    [0x0, 0x5, 0x3, 0x0, 0x1, 0x3, 0x2, 0x0], 
-    [0x0, 0x0, 0x4, 0x3, 0x3, 0x1, 0x2, 0x0],
-    [0x0, 0x0, 0x5, 0x3, 0x3, 0x1, 0x0, 0x0]
-  ];
-  for (let i = 0; i < 16; i++) state.memory[i] = i < demo.length ? demo[i] : Array(8).fill(0);
-  state.pc = 0;
-  state.registers = { R0: 0, R1: 0, R2: 0, R3: 0, Q: 0 };
-  state.flags = { Z: 0, F3: 0, OVR: 0, C4: 0 };
-  state.outputY = 0;
+app.post('/api/load-custom', (req, res) => {
+  const num1 = parseInt(req.body.num1, 10);
+  const num2 = parseInt(req.body.num2, 10);
+  const op = req.body.op || '+';
+
+  const to8Bit = (n) => n & 0xFF;
+  const n1 = to8Bit(num1);
+  const n2 = to8Bit(num2);
+
+  const lowA = n1 & 0xF;
+  const highA = (n1 >> 4) & 0xF;
+  const lowB = n2 & 0xF;
+  const highB = (n2 >> 4) & 0xF;
+
+  let customDemo = [];
+
+  if (op === '+') {
+    const carry = (lowA + lowB) > 15 ? 1 : 0;
+    const c0_high = carry ? 0x8 : 0x0;
+    customDemo = [
+      [lowB, 0x4, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [lowA, 0x2, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [0x0, 0x4, 0x2, 0x0, 0x1, 0x3, 0x2, 0x0],
+      [highB, 0x5, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [highA, 0x1, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [0x0, 0x5, 0x1, c0_high, 0x1, 0x3, 0x2, 0x0],
+      [0x0, 0x0, 0x4, 0x3, 0x4, 0x1, 0x2, 0x0],
+      [0x0, 0x0, 0x5, 0x3, 0x4, 0x1, 0x2, 0x0]
+    ];
+  } else if (op === '-') {
+    const borrow = (lowA < lowB) ? 1 : 0;
+    const c0_high = borrow ? 0x2 : 0xA; 
+    customDemo = [
+      [lowB, 0x4, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [lowA, 0x2, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [0x0, 0x4, 0x2, 0xA, 0x1, 0x3, 0x2, 0x0],
+      [highB, 0x5, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [highA, 0x1, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [0x0, 0x5, 0x1, c0_high, 0x1, 0x3, 0x2, 0x0],
+      [0x0, 0x0, 0x4, 0x3, 0x4, 0x1, 0x2, 0x0],
+      [0x0, 0x0, 0x5, 0x3, 0x4, 0x1, 0x2, 0x0]
+    ];
+  }
+
+  for (let i = 0; i < 16; i++) {
+    state.memory[i] = i < customDemo.length ? customDemo[i] : Array(8).fill(0);
+  }
+  
+  state.pc = 0; state.executedPc = 0;
+  state.registers = { R0: 0, R1: 0, R2: 0, R3: 0, R4: 0, R5: 0, Q: 0 };
+  state.flags = { Z: 0, F3: 0, OVR: 0, C4: 0 }; state.outputY = 0;
+
   res.json({ success: true, state });
 });
 
