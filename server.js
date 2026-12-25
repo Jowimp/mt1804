@@ -115,22 +115,36 @@ function executeStep() {
 }
 
 app.get('/api/state', (req, res) => res.json(state));
+
 app.post('/api/load', (req, res) => {
   const { address, tetrad, value } = req.body;
-  if (address >= 0 && address < 16 && tetrad >= 0 && tetrad < 8) state.memory[address][tetrad] = value;
+  if (address >= 0 && address < 16 && tetrad >= 0 && tetrad < 8) {
+    state.memory[address][tetrad] = value;
+  }
   res.json({ success: true, state });
 });
 
-// НОВЫЙ МАРШРУТ: Начальная установка
 app.post('/api/init-pc', (req, res) => {
   state.pc = req.body.pc;
   state.executedPc = req.body.pc;
   res.json({ success: true, state });
 });
 
-app.post('/api/mode', (req, res) => { state.mode = req.body.mode; res.json({ success: true, state }); });
-app.post('/api/stepmode', (req, res) => { state.stepMode = req.body.stepMode; res.json({ success: true, state }); });
-app.post('/api/step', (req, res) => { executeStep(); res.json({ state }); });
+app.post('/api/mode', (req, res) => {
+  state.mode = req.body.mode;
+  res.json({ success: true, state });
+});
+
+app.post('/api/stepmode', (req, res) => {
+  state.stepMode = req.body.stepMode;
+  res.json({ success: true, state });
+});
+
+app.post('/api/step', (req, res) => {
+  executeStep();
+  res.json({ state });
+});
+
 app.post('/api/run', (req, res) => {
   const steps = req.body.steps || 10;
   for (let i = 0; i < steps; i++) executeStep();
@@ -139,20 +153,43 @@ app.post('/api/run', (req, res) => {
 
 app.post('/api/reset', (req, res) => {
   state.memory = Array(16).fill(null).map(() => Array(8).fill(0));
-  state.mode = 'LOAD'; state.stepMode = true; state.pc = 0; state.executedPc = 0;
+  state.mode = 'LOAD';
+  state.stepMode = true;
+  state.pc = 0;
+  state.executedPc = 0;
   state.registers = { R0: 0, R1: 0, R2: 0, R3: 0, R4: 0, R5: 0, Q: 0 };
-  state.flags = { Z: 0, F3: 0, OVR: 0, C4: 0 }; state.outputY = 0;
+  state.flags = { Z: 0, F3: 0, OVR: 0, C4: 0 };
+  state.outputY = 0;
   res.json({ success: true, state });
 });
 
+// РАСШИРЕННЫЙ API: + − & | ^ ~ *2
 app.post('/api/load-custom', (req, res) => {
   const num1 = parseInt(req.body.num1, 10);
   const num2 = parseInt(req.body.num2, 10);
   const op = req.body.op || '+';
+  const isUnary = (op === '~' || op === '*2');
+
+  if (isNaN(num1)) return res.status(400).json({ error: 'Введите корректное первое число' });
+  if (!isUnary && isNaN(num2)) return res.status(400).json({ error: 'Введите корректное второе число' });
+
+  if (num1 < -128 || num1 > 255) {
+    return res.status(400).json({ error: 'Первое число должно быть от −128 до 255' });
+  }
+  if (!isUnary && (num2 < -128 || num2 > 255)) {
+    return res.status(400).json({ error: 'Второе число должно быть от −128 до 255' });
+  }
+
+  if (op === '+' || op === '-' || op === '*2') {
+    const checkResult = op === '+' ? num1 + num2 : op === '-' ? num1 - num2 : num1 * 2;
+    if (checkResult < -128 || checkResult > 255) {
+      return res.status(400).json({ error: `Переполнение! Результат (${checkResult}) вне диапазона −128..255` });
+    }
+  }
 
   const to8Bit = (n) => n & 0xFF;
   const n1 = to8Bit(num1);
-  const n2 = to8Bit(num2);
+  const n2 = isUnary ? 0 : to8Bit(num2);
 
   const lowA = n1 & 0xF;
   const highA = (n1 >> 4) & 0xF;
@@ -176,7 +213,7 @@ app.post('/api/load-custom', (req, res) => {
     ];
   } else if (op === '-') {
     const borrow = (lowA < lowB) ? 1 : 0;
-    const c0_high = borrow ? 0x2 : 0xA; 
+    const c0_high = borrow ? 0x2 : 0xA;
     customDemo = [
       [lowB, 0x4, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
       [lowA, 0x2, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
@@ -187,15 +224,58 @@ app.post('/api/load-custom', (req, res) => {
       [0x0, 0x0, 0x4, 0x3, 0x4, 0x1, 0x2, 0x0],
       [0x0, 0x0, 0x5, 0x3, 0x4, 0x1, 0x2, 0x0]
     ];
+  } else if (op === '&' || op === '|' || op === '^') {
+    // op 4=AND, 3=OR, 6=XOR
+    const opCode = op === '&' ? 0x4 : op === '|' ? 0x3 : 0x6;
+    customDemo = [
+      [lowB, 0x4, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [lowA, 0x2, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [0x0, 0x4, 0x2, opCode, 0x1, 0x3, 0x2, 0x0],
+      [highB, 0x5, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [highA, 0x1, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [0x0, 0x5, 0x1, opCode, 0x1, 0x3, 0x2, 0x0],
+      [0x0, 0x0, 0x4, 0x3, 0x4, 0x1, 0x2, 0x0],
+      [0x0, 0x0, 0x5, 0x3, 0x4, 0x1, 0x2, 0x0]
+    ];
+  } else if (op === '~') {
+    // ~A через op 111 (XNOR), source 100 (R=0, S=A): ~(0 ^ A) = ~A
+    customDemo = [
+      [lowA, 0x4, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],  // 0: R4 = lowA
+      [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x2, 0x0],   // 1: continue
+      [0x0, 0x4, 0x4, 0x7, 0x4, 0x3, 0x2, 0x0],   // 2: R4 = ~R4 (op 111, src 100, A=4, B=4)
+      [highA, 0x5, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0], // 3: R5 = highA
+      [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x2, 0x0],   // 4: continue
+      [0x0, 0x5, 0x5, 0x7, 0x4, 0x3, 0x2, 0x0],   // 5: R5 = ~R5 (op 111, src 100, A=5, B=5)
+      [0x0, 0x0, 0x4, 0x3, 0x4, 0x1, 0x2, 0x0],   // 6: read R4 → Y
+      [0x0, 0x0, 0x5, 0x3, 0x4, 0x1, 0x2, 0x0]    // 7: read R5 → Y, конец
+    ];
+  } else if (op === '*2') {
+    const carry = (lowA + lowA) > 15 ? 1 : 0;
+    const c0_high = carry ? 0x8 : 0x0;
+    customDemo = [
+      [lowA, 0x4, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [lowA, 0x2, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [0x0, 0x4, 0x2, 0x0, 0x1, 0x3, 0x2, 0x0],
+      [highA, 0x5, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [highA, 0x1, 0x0, 0x3, 0x7, 0x3, 0x2, 0x0],
+      [0x0, 0x5, 0x1, c0_high, 0x1, 0x3, 0x2, 0x0],
+      [0x0, 0x0, 0x4, 0x3, 0x4, 0x1, 0x2, 0x0],
+      [0x0, 0x0, 0x5, 0x3, 0x4, 0x1, 0x2, 0x0]
+    ];
+  } else {
+    return res.status(400).json({ error: 'Неизвестная операция' });
   }
 
   for (let i = 0; i < 16; i++) {
     state.memory[i] = i < customDemo.length ? customDemo[i] : Array(8).fill(0);
   }
   
-  state.pc = 0; state.executedPc = 0;
+  state.mode = 'LOAD';
+  state.pc = 0;
+  state.executedPc = 0;
   state.registers = { R0: 0, R1: 0, R2: 0, R3: 0, R4: 0, R5: 0, Q: 0 };
-  state.flags = { Z: 0, F3: 0, OVR: 0, C4: 0 }; state.outputY = 0;
+  state.flags = { Z: 0, F3: 0, OVR: 0, C4: 0 };
+  state.outputY = 0;
 
   res.json({ success: true, state });
 });
