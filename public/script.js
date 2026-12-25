@@ -12,16 +12,105 @@ let state = {
 };
 
 const demoActions = {
-  0: "D → R4 (Low B)", 
-  1: "D → R2 (Low A)",
-  2: "Опер. (Low) → R4", 
-  3: "D → R5 (High B)",
-  4: "D → R1 (High A)",
-  5: "Опер. (High) → R5",
+  0: "Загрузка → R4", 
+  1: "Загрузка → R2",
+  2: "Операция Low → R4", 
+  3: "Загрузка → R5",
+  4: "Загрузка → R1",
+  5: "Операция High → R5",
   6: "Вывод R4 (Y)",
   7: "Вывод R5 (Y), конец"
 };
 
+// ---------- НАСТРОЙКИ ----------
+const SETTINGS_KEY = 'mt1804_settings';
+let settings = {
+  soundEnabled: true,
+  volume: 40,
+  theme: 'dark',
+  brightness: 100
+};
+
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+    if (saved) settings = { ...settings, ...saved };
+  } catch (e) { /* ignore */ }
+  applySettings();
+}
+
+function saveSettings() {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+
+function applySettings() {
+  document.body.classList.toggle('light-theme', settings.theme === 'light');
+  const themeBtn = document.getElementById('btn-toggle-theme');
+  if (themeBtn) themeBtn.textContent = settings.theme === 'light' ? 'Тёмная' : 'Светлая';
+  document.body.style.filter = `brightness(${settings.brightness / 100})`;
+  
+  const soundChk = document.getElementById('set-sound');
+  if (soundChk) soundChk.checked = settings.soundEnabled;
+  const vol = document.getElementById('set-volume');
+  if (vol) vol.value = settings.volume;
+  const volVal = document.getElementById('set-volume-val');
+  if (volVal) volVal.textContent = settings.volume + '%';
+  const br = document.getElementById('set-brightness');
+  if (br) br.value = settings.brightness;
+  const brVal = document.getElementById('set-brightness-val');
+  if (brVal) brVal.textContent = settings.brightness + '%';
+}
+
+// ---------- ЗВУК ----------
+let audioCtx = null;
+function getAudioCtx() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  return audioCtx;
+}
+
+function playSound(type = 'click') {
+  if (!settings.soundEnabled) return;
+  try {
+    const baseGain = (settings.volume / 100) * 0.05;
+    if (baseGain <= 0) return;
+    const ctx = getAudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    const now = ctx.currentTime;
+
+    if (type === 'click') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(600, now);
+      osc.frequency.exponentialRampToValueAtTime(400, now + 0.04);
+      gain.gain.setValueAtTime(baseGain, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+      osc.start(now);
+      osc.stop(now + 0.06);
+    } else if (type === 'toggle') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(500, now);
+      osc.frequency.exponentialRampToValueAtTime(700, now + 0.03);
+      gain.gain.setValueAtTime(baseGain, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+      osc.start(now);
+      osc.stop(now + 0.05);
+    } else if (type === 'step') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(800, now);
+      osc.frequency.exponentialRampToValueAtTime(600, now + 0.05);
+      gain.gain.setValueAtTime(baseGain * 1.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+      osc.start(now);
+      osc.stop(now + 0.07);
+    }
+  } catch (e) { /* звук недоступен */ }
+}
+
+// ---------- ВСПОМОГАТЕЛЬНЫЕ ----------
 function getSwitchVal(bits) {
   let val = 0;
   bits.forEach((id, i) => {
@@ -62,7 +151,6 @@ async function apiCall(endpoint, method = 'POST', body = null) {
   } catch (e) { console.error(e); }
 }
 
-// ОБНОВЛЕННЫЙ ВЫВОД РЕЗУЛЬТАТА (Знаковое и Беззнаковое)
 function updateResult() {
   const high = state.registers.R5 || 0;
   const low = state.registers.R4 || 0;
@@ -134,16 +222,95 @@ function updateUI() {
   document.getElementById('sa12-run')?.classList.toggle('active', state.mode === 'RUN');
 }
 
+// ---------- МОДАЛКИ ----------
+function openModal(id) {
+  document.getElementById(id)?.classList.add('open');
+}
+function closeModal(id) {
+  document.getElementById(id)?.classList.remove('open');
+}
+
+// ---------- ИНИЦИАЛИЗАЦИЯ ----------
 document.addEventListener('DOMContentLoaded', () => {
+  loadSettings();
   fetchState();
 
+  // Открытие/закрытие модалок
+  document.getElementById('btn-open-instructions')?.addEventListener('click', () => {
+    playSound('click');
+    openModal('modal-instructions');
+  });
+  document.getElementById('btn-open-settings')?.addEventListener('click', () => {
+    playSound('click');
+    openModal('modal-settings');
+  });
+
+  document.querySelectorAll('.modal-close').forEach(btn => {
+    btn.addEventListener('click', () => {
+      playSound('click');
+      closeModal(btn.dataset.close);
+    });
+  });
+
+  document.querySelectorAll('.modal-overlay').forEach(overlay => {
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeModal(overlay.id);
+    });
+  });
+
+  // Вкладки инструкции
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      playSound('click');
+      const container = btn.closest('.modal-body');
+      container.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      container.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      container.querySelector('#' + btn.dataset.tab)?.classList.add('active');
+    });
+  });
+
+  // Глобальный звук для кнопок
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.tab-btn, .modal-close, .icon-btn')) return;
+    if (e.target.closest('button')) playSound('click');
+  });
+  document.addEventListener('change', (e) => {
+    if (e.target.matches('input[type="checkbox"]')) playSound('toggle');
+  });
+
+  // Настройки
+  document.getElementById('set-sound')?.addEventListener('change', (e) => {
+    settings.soundEnabled = e.target.checked;
+    saveSettings();
+    applySettings();
+  });
+  document.getElementById('set-volume')?.addEventListener('input', (e) => {
+    settings.volume = parseInt(e.target.value, 10);
+    saveSettings();
+    applySettings();
+  });
+  document.getElementById('btn-toggle-theme')?.addEventListener('click', () => {
+    settings.theme = settings.theme === 'dark' ? 'light' : 'dark';
+    saveSettings();
+    applySettings();
+  });
+  document.getElementById('set-brightness')?.addEventListener('input', (e) => {
+    settings.brightness = parseInt(e.target.value, 10);
+    saveSettings();
+    applySettings();
+  });
+
+  // Тумблеры
   ['sa1','sa2','sa3','sa4','sa5','sa6','sa7','sa8','sa9','sa10','sa11'].forEach(id => {
     document.getElementById(id)?.addEventListener('change', updateUI);
   });
 
+  // Режим
   document.getElementById('sa12-load')?.addEventListener('click', () => apiCall('/mode', 'POST', { mode: 'LOAD' }));
   document.getElementById('sa12-run')?.addEventListener('click', () => apiCall('/mode', 'POST', { mode: 'RUN' }));
 
+  // Синхронизация
   document.getElementById('sa13-step')?.addEventListener('click', (e) => {
     e.target.classList.add('active');
     document.getElementById('sa13-auto')?.classList.remove('active');
@@ -155,6 +322,17 @@ document.addEventListener('DOMContentLoaded', () => {
     apiCall('/stepmode', 'POST', { stepMode: false });
   });
 
+  // Генератор (визуальный переключатель)
+  document.getElementById('sa14-int')?.addEventListener('click', (e) => {
+    e.target.classList.add('active');
+    document.getElementById('sa14-ext')?.classList.remove('active');
+  });
+  document.getElementById('sa14-ext')?.addEventListener('click', (e) => {
+    e.target.classList.add('active');
+    document.getElementById('sa14-int')?.classList.remove('active');
+  });
+
+  // Загрузка тетрады (SB1)
   document.getElementById('btn-load')?.addEventListener('click', () => {
     if (state.mode !== 'LOAD') return alert('Переключите режим в ЗАГРУЗКА');
     const address = getSwitchVal(['sa8', 'sa9', 'sa10', 'sa11']);
@@ -163,7 +341,9 @@ document.addEventListener('DOMContentLoaded', () => {
     apiCall('/load', 'POST', { address, tetrad, value });
   });
 
+  // Пуск (SB2)
   document.getElementById('btn-start')?.addEventListener('click', () => {
+    playSound('step');
     if (state.mode === 'LOAD') {
       const addr = getSwitchVal(['sa8', 'sa9', 'sa10', 'sa11']);
       alert(`Начальная установка выполнена! Программа будет выполняться с адреса ${addr.toString(2).padStart(4, '0')}`);
@@ -177,29 +357,36 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // ОБНОВЛЕННАЯ ПРОВЕРКА (Разрешаем от -128 до 255)
-  document.getElementById('btn-custom-calc')?.addEventListener('click', () => {
+  // Калькулятор
+  document.getElementById('btn-custom-calc')?.addEventListener('click', async () => {
     const num1 = parseInt(document.getElementById('calc-num1').value, 10);
-    const num2 = parseInt(document.getElementById('calc-num2').value, 10);
     const op = document.getElementById('calc-op').value;
+    const isUnary = (op === '~' || op === '*2');
+    const num2 = isUnary ? 0 : parseInt(document.getElementById('calc-num2').value, 10);
 
-    if (isNaN(num1) || isNaN(num2)) {
-      return alert('Ошибка: Введите корректные числа.');
-    }
-    
-    // Проверка диапазона 8-битного регистра (позволяем вводить до 255 беззнаково)
-    if (num1 < -128 || num1 > 255 || num2 < -128 || num2 > 255) {
-      return alert('Ошибка диапазона! Допустимы числа от -128 до 255.');
-    }
+    if (isNaN(num1)) return alert('Введите корректное первое число');
+    if (!isUnary && isNaN(num2)) return alert('Введите корректное второе число');
 
-    // Проверка на переполнение результата
-    const result = op === '+' ? num1 + num2 : num1 - num2;
-    if (result < -128 || result > 255) {
-      return alert(`Ошибка переполнения! Результат (${result}) не помещается в 8-битный регистр (допустимо от -128 до 255).`);
+    try {
+      const res = await fetch(`${API_URL}/load-custom`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ num1, num2, op })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return alert(data.error || 'Ошибка загрузки');
+      }
+      if (data.state) {
+        state = data.state;
+        updateUI();
+      }
+    } catch (e) {
+      alert('Ошибка соединения с сервером');
+      console.error(e);
     }
-
-    apiCall('/load-custom', 'POST', { num1, num2, op });
   });
 
+  // Сброс
   document.getElementById('btn-reset')?.addEventListener('click', () => apiCall('/reset'));
 });
