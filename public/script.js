@@ -22,6 +22,11 @@ const demoActions = {
   7: "Вывод R5 (Y), конец"
 };
 
+// Состояние генератора SA14: 'internal' | 'external'
+let generatorMode = 'internal';
+let autoTimer = null;
+let autoBusy = false;
+
 // ---------- НАСТРОЙКИ ----------
 const SETTINGS_KEY = 'mt1804_settings';
 let settings = {
@@ -151,6 +156,74 @@ async function apiCall(endpoint, method = 'POST', body = null) {
   } catch (e) { console.error(e); }
 }
 
+// ---------- АВТОМАТИЧЕСКИЙ РЕЖИМ ----------
+function getAutoDelay() {
+  // Реальные 1 МГц / 2 МГц визуально не воспроизвести.
+  // Для наглядности: ВНУТР. — 700 мс, ВНЕШН. — 350 мс.
+  return generatorMode === 'external' ? 350 : 700;
+}
+
+function updateStartButton() {
+  const btn = document.getElementById('btn-start');
+  if (!btn) return;
+  const running = state.mode === 'RUN' && state.stepMode === false && autoTimer !== null;
+  btn.title = running
+    ? 'Остановить автоматическое выполнение'
+    : 'Пуск / выполнить шаг';
+}
+
+function stopAutoRun() {
+  if (autoTimer) {
+    clearInterval(autoTimer);
+    autoTimer = null;
+  }
+  autoBusy = false;
+  updateStartButton();
+}
+
+async function autoTick() {
+  if (autoBusy) return;
+  if (state.mode !== 'RUN' || state.stepMode !== false) {
+    stopAutoRun();
+    return;
+  }
+  autoBusy = true;
+  try {
+    await apiCall('/step');
+  } finally {
+    autoBusy = false;
+  }
+}
+
+function startAutoRun() {
+  stopAutoRun();
+  if (state.mode !== 'RUN' || state.stepMode !== false) return;
+  autoTimer = setInterval(autoTick, getAutoDelay());
+  updateStartButton();
+}
+
+function setGeneratorMode(mode) {
+  generatorMode = mode;
+  if (autoTimer) {
+    clearInterval(autoTimer);
+    autoTimer = setInterval(autoTick, getAutoDelay());
+  }
+  syncControlButtons();
+}
+
+function syncControlButtons() {
+  document.getElementById('sa12-load')?.classList.toggle('active', state.mode === 'LOAD');
+  document.getElementById('sa12-run')?.classList.toggle('active', state.mode === 'RUN');
+
+  document.getElementById('sa13-step')?.classList.toggle('active', state.stepMode !== false);
+  document.getElementById('sa13-auto')?.classList.toggle('active', state.stepMode === false);
+
+  document.getElementById('sa14-int')?.classList.toggle('active', generatorMode === 'internal');
+  document.getElementById('sa14-ext')?.classList.toggle('active', generatorMode === 'external');
+
+  updateStartButton();
+}
+
 function updateResult() {
   const high = state.registers.R5 || 0;
   const low = state.registers.R4 || 0;
@@ -218,8 +291,7 @@ function updateUI() {
   const memoryMC = state.memory[currentReadAddr] || [0,0,0,0,0,0,0,0];
   setLeds('mem', memoryMC[muxVal]);
 
-  document.getElementById('sa12-load')?.classList.toggle('active', state.mode === 'LOAD');
-  document.getElementById('sa12-run')?.classList.toggle('active', state.mode === 'RUN');
+  syncControlButtons();
 }
 
 // ---------- МОДАЛКИ ----------
@@ -306,30 +378,33 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById(id)?.addEventListener('change', updateUI);
   });
 
-  // Режим
-  document.getElementById('sa12-load')?.addEventListener('click', () => apiCall('/mode', 'POST', { mode: 'LOAD' }));
-  document.getElementById('sa12-run')?.addEventListener('click', () => apiCall('/mode', 'POST', { mode: 'RUN' }));
-
-  // Синхронизация
-  document.getElementById('sa13-step')?.addEventListener('click', (e) => {
-    e.target.classList.add('active');
-    document.getElementById('sa13-auto')?.classList.remove('active');
-    apiCall('/stepmode', 'POST', { stepMode: true });
+  // Режим SA12
+  document.getElementById('sa12-load')?.addEventListener('click', () => {
+    stopAutoRun();
+    apiCall('/mode', 'POST', { mode: 'LOAD' });
   });
-  document.getElementById('sa13-auto')?.addEventListener('click', (e) => {
-    e.target.classList.add('active');
-    document.getElementById('sa13-step')?.classList.remove('active');
-    apiCall('/stepmode', 'POST', { stepMode: false });
+  document.getElementById('sa12-run')?.addEventListener('click', () => {
+    apiCall('/mode', 'POST', { mode: 'RUN' });
   });
 
-  // Генератор (визуальный переключатель)
-  document.getElementById('sa14-int')?.addEventListener('click', (e) => {
-    e.target.classList.add('active');
-    document.getElementById('sa14-ext')?.classList.remove('active');
+  // Синхронизация SA13
+  document.getElementById('sa13-step')?.addEventListener('click', async () => {
+    stopAutoRun();
+    await apiCall('/stepmode', 'POST', { stepMode: true });
+    syncControlButtons();
   });
-  document.getElementById('sa14-ext')?.addEventListener('click', (e) => {
-    e.target.classList.add('active');
-    document.getElementById('sa14-int')?.classList.remove('active');
+  document.getElementById('sa13-auto')?.addEventListener('click', async () => {
+    stopAutoRun();
+    await apiCall('/stepmode', 'POST', { stepMode: false });
+    syncControlButtons();
+  });
+
+  // Генератор SA14
+  document.getElementById('sa14-int')?.addEventListener('click', () => {
+    setGeneratorMode('internal');
+  });
+  document.getElementById('sa14-ext')?.addEventListener('click', () => {
+    setGeneratorMode('external');
   });
 
   // Загрузка тетрады (SB1)
@@ -344,21 +419,35 @@ document.addEventListener('DOMContentLoaded', () => {
   // Пуск (SB2)
   document.getElementById('btn-start')?.addEventListener('click', () => {
     playSound('step');
+
     if (state.mode === 'LOAD') {
       const addr = getSwitchVal(['sa8', 'sa9', 'sa10', 'sa11']);
+      stopAutoRun();
       alert(`Начальная установка выполнена! Программа будет выполняться с адреса ${addr.toString(2).padStart(4, '0')}`);
       apiCall('/init-pc', 'POST', { pc: addr });
-    } else if (state.mode === 'RUN') {
+      return;
+    }
+
+    if (state.mode === 'RUN') {
       if (state.stepMode) {
+        // ШАГ: одна микрокоманда на нажатие
+        stopAutoRun();
         apiCall('/step');
       } else {
-        apiCall('/run', 'POST', { steps: 10 });
+        // АВТОМАТ: первое нажатие — старт, повторное — стоп
+        if (autoTimer) {
+          stopAutoRun();
+        } else {
+          startAutoRun();
+        }
       }
     }
   });
 
   // Калькулятор
   document.getElementById('btn-custom-calc')?.addEventListener('click', async () => {
+    stopAutoRun();
+
     const num1 = parseInt(document.getElementById('calc-num1').value, 10);
     const op = document.getElementById('calc-op').value;
     const isUnary = (op === '~' || op === '*2');
@@ -388,5 +477,11 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Сброс
-  document.getElementById('btn-reset')?.addEventListener('click', () => apiCall('/reset'));
+  document.getElementById('btn-reset')?.addEventListener('click', () => {
+    stopAutoRun();
+    apiCall('/reset');
+  });
+
+  // Остановить автомат при закрытии страницы
+  window.addEventListener('beforeunload', stopAutoRun);
 });
